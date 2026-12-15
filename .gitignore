@@ -9,3 +9,5 @@ backend/*.db
 *.db
 frontend/node_modules/
 frontend/.next/
+
+.vercel
