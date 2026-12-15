@@ -119,6 +119,7 @@ Verified locally:
 - API health and metrics endpoints: HTTP 200.
 - Frontend development server smoke test: HTTP 200.
 - Worker startup and graceful `Ctrl+C` shutdown: passed.
+- P0 remediation tests: bearer-only protected routes, forged-header rejection, changed approval-payload rejection, worker graph execution, and sandbox action execution controls passed.
 
 Still required before release status can change:
 - Hosted PostgreSQL migration and concurrency verification.

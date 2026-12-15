@@ -50,9 +50,13 @@ def require_authenticated_actor(
     x_user_id: str | None = Header(default=None),
     x_organization_id: str | None = Header(default=None),
 ) -> Actor:
-    if authorization and authorization.startswith("Bearer "):
-        claims = decode_access_token(authorization[7:])
-        x_user_id = claims.get("sub")
-        x_organization_id = claims.get("org")
-    return get_actor(db, x_user_id, x_organization_id)
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail={"code": "AUTH_REQUIRED", "message": "Bearer authentication required"})
+    claims = decode_access_token(authorization[7:])
+    token_user_id = claims.get("sub")
+    token_org_id = claims.get("org")
+    if not token_user_id or not token_org_id:
+        raise HTTPException(status_code=401, detail={"code": "INVALID_TOKEN", "message": "Token identity is incomplete"})
+    # Ignore caller-supplied identity headers; identity comes only from the verified token.
+    return get_actor(db, token_user_id, token_org_id)
 

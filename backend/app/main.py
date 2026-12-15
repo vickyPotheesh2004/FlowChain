@@ -27,6 +27,8 @@ from app.services.impact import calculate_impact
 from app.ai.provider import provider_status
 from app.core.auth import create_access_token, verify_password, decode_access_token
 from app.core.observability import configure_logging, new_trace_id, REQUESTS, LATENCY, metrics_payload
+from app.services.investigation import run_investigation
+from app.services.recovery import plan_recovery
 
 settings = get_settings()
 configure_logging()
@@ -90,7 +92,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
     membership = db.scalar(select(OrganizationMembership).where(OrganizationMembership.user_id == user.id, OrganizationMembership.status == "active"))
     if not membership:
         raise HTTPException(status_code=403, detail={"code": "NO_ACTIVE_ORGANIZATION", "message": "No active organization membership"})
-    return {"access_token": create_access_token(user.id, membership.organization_id, membership.role), "token_type": "bearer", "expires_in_minutes": settings.access_token_minutes}
+    return {"access_token": create_access_token(user.id, membership.organization_id, membership.role), "token_type": "bearer", "expires_in_minutes": settings.access_token_minutes}  # nosec B105 - protocol token type, not a secret
 
 
 @app.get(f"{settings.api_prefix}/me")
@@ -164,6 +166,27 @@ def exception_detail(exception_id: uuid.UUID, db: Session = Depends(get_db), act
     return {"id": str(row.id), "ref": row.exception_ref, "title": row.title, "description": row.description, "severity": row.severity, "status": row.status, "evidence": [{"source": e.source_record_ref, "classification": e.classification, "summary": e.content_summary} for e in evidence]}
 
 
+@app.post(f"{settings.api_prefix}/exceptions/{{exception_id}}/investigate")
+def investigate_exception(exception_id: uuid.UUID, db: Session = Depends(get_db), actor: Actor = Depends(require_authenticated_actor)) -> dict:
+    trace_id = str(uuid.uuid4())
+    try:
+        investigation = run_investigation(db, actor.organization_id, exception_id, trace_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    audit(db, actor, "investigation.completed", "investigation", investigation.id, trace_id)
+    db.commit()
+    return {"id": str(investigation.id), "exception_id": str(exception_id), "status": investigation.workflow_status, "trace_id": trace_id}
+
+
+@app.get(f"{settings.api_prefix}/exceptions/{{exception_id}}/recovery-options")
+def recovery_options(exception_id: uuid.UUID, db: Session = Depends(get_db), actor: Actor = Depends(require_authenticated_actor)) -> dict:
+    row = db.scalar(select(ExceptionRecord).where(ExceptionRecord.id == exception_id, ExceptionRecord.organization_id == actor.organization_id))
+    if not row:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Exception not found"})
+    options = plan_recovery(coverage_days=None, delay_days=0, has_approved_alternate=False, transferable_units=Decimal("0"), production_exposed=True)
+    return {"exception_id": str(exception_id), "options": options, "classification": "SIMULATED", "warning": "Options require current operational constraints before execution"}
+
+
 @app.get(f"{settings.api_prefix}/suppliers")
 def suppliers(db: Session = Depends(get_db), actor: Actor = Depends(require_authenticated_actor)) -> list[dict]:
     rows = db.scalars(select(Supplier).where(Supplier.organization_id == actor.organization_id).order_by(Supplier.name)).all()
@@ -218,6 +241,13 @@ def decide_approval(approval_id: uuid.UUID, payload: ApprovalDecision, db: Sessi
     approval = db.scalar(select(ApprovalRequest).where(ApprovalRequest.id == approval_id, ApprovalRequest.organization_id == actor.organization_id))
     if not approval or approval.status != "pending":
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Pending approval not found"})
+    recommendation = db.scalar(select(Recommendation).where(Recommendation.id == approval.recommendation_id, Recommendation.organization_id == actor.organization_id))
+    if not recommendation:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Recommendation not found"})
+    current_hash = hashlib.sha256(json.dumps(recommendation.action_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if current_hash != approval.payload_hash:
+        approval.status = "cancelled"; db.commit()
+        raise HTTPException(status_code=409, detail={"code": "PAYLOAD_CHANGED", "message": "Approval payload changed; request a new approval"})
     if utc_aware(approval.expires_at) < datetime.now(timezone.utc):
         approval.status = "expired"; db.commit(); raise HTTPException(status_code=409, detail={"code": "APPROVAL_EXPIRED", "message": "Approval has expired"})
     if approval.requested_by == actor.user_id:
@@ -225,6 +255,26 @@ def decide_approval(approval_id: uuid.UUID, payload: ApprovalDecision, db: Sessi
     approval.status = payload.decision; approval.reviewed_by = actor.user_id; approval.decision_note = payload.note; approval.decided_at = datetime.now(timezone.utc)
     audit(db, actor, f"approval.{payload.decision}", "approval_request", approval.id, str(uuid.uuid4()), payload.note); db.commit()
     return {"approval_id": str(approval.id), "status": approval.status}
+
+
+@app.post(f"{settings.api_prefix}/approvals/{{approval_id}}/execute")
+def execute_approved_action(approval_id: uuid.UUID, db: Session = Depends(get_db), actor: Actor = Depends(require_authenticated_actor)) -> dict:
+    if actor.role.value not in {"admin", "manager"}:
+        raise HTTPException(status_code=403, detail={"code": "EXECUTION_FORBIDDEN", "message": "Role cannot execute actions"})
+    approval = db.scalar(select(ApprovalRequest).where(ApprovalRequest.id == approval_id, ApprovalRequest.organization_id == actor.organization_id))
+    if not approval or approval.status != "approved":
+        raise HTTPException(status_code=409, detail={"code": "APPROVAL_REQUIRED", "message": "A valid approved request is required"})
+    recommendation = db.scalar(select(Recommendation).where(Recommendation.id == approval.recommendation_id, Recommendation.organization_id == actor.organization_id))
+    if not recommendation:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Recommendation not found"})
+    current_hash = hashlib.sha256(json.dumps(recommendation.action_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if current_hash != approval.payload_hash or utc_aware(approval.expires_at) < datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail={"code": "APPROVAL_INVALID", "message": "Approval is expired or payload changed"})
+    # This endpoint is a sandbox adapter execution. Live adapters must recheck external state here.
+    recommendation.status = "executed"
+    audit(db, actor, "approved_action.executed", "recommendation", recommendation.id, str(uuid.uuid4()), "SIMULATED execution")
+    db.commit()
+    return {"status": "executed", "execution_classification": "SIMULATED", "recommendation_id": str(recommendation.id), "payload_hash": current_hash}
 
 
 @app.get(f"{settings.api_prefix}/approvals")

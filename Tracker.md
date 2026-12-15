@@ -17,17 +17,17 @@ Production system: not yet deployed or load-tested.
 | Product scope | IN_PROGRESS | Manufacturing-first scope is defined; customer validation and legal name checks remain open. |
 | Architecture | DONE | API, domain, services, queue, worker, agents, MCP adapter, and frontend boundaries implemented. |
 | Repository setup | DONE | Backend, frontend, migrations, tests, CI, environment template, and ignore rules exist. |
-| Authentication / RBAC | IN_PROGRESS | JWT + bcrypt + tenant membership work locally; production identity provider, revocation, and rate limiting remain. |
+| Authentication / RBAC | IN_PROGRESS | Protected routes now require verified bearer JWT; forged identity headers are rejected. Production identity provider, revocation, and rate limiting remain. |
 | Database / migrations | IN_PROGRESS | SQLAlchemy schema and Alembic migrations pass clean local validation; hosted PostgreSQL verification remains. |
 | Demo dataset | DONE | Synthetic manufacturing seed data loads and is labelled. |
 | Dashboard / UI | IN_PROGRESS | Flowchain AI dashboard, route surfaces, accessibility states, and live WebSocket stream build successfully; full UX/accessibility audit remains. |
 | Event ingestion | DONE | Validation, organization scope, source idempotency, and shipment-delay exception creation are tested. |
 | Exception detection | IN_PROGRESS | Shipment-delay rule is implemented; remaining exception types require additional rules and fixtures. |
 | Impact engine | DONE | Deterministic formula version, units, warnings, missing-demand behavior, and ground-truth tests pass. |
-| Agent workflow | IN_PROGRESS | Bounded LangGraph nodes and typed evidence contracts pass; full provider execution and benchmark dataset remain. |
+| Agent workflow | IN_PROGRESS | Persisted investigation service now retrieves tenant-scoped evidence, executes the bounded graph, stores findings, and exposes an investigation endpoint; full provider execution and benchmark dataset remain. |
 | MCP read tools | IN_PROGRESS | Tenant-aware simulated allowlist adapter exists; live connectors and complete contract suite remain. |
-| Queue / worker | IN_PROGRESS | Durable jobs, leasing, retries, dead-letter state, and worker entrypoint are implemented; production worker deployment and load testing remain. |
-| Approval workflow | DONE | Payload hash, expiry, role check, separation-of-duties, and audit behavior are tested. |
+| Queue / worker | IN_PROGRESS | Worker now executes the investigation graph before success; durable deployment and load testing remain. |
+| Approval workflow | DONE | Payload hash is revalidated at decision and execution; expiry, role check, separation-of-duties, simulated execution, and audit behavior are tested. |
 | Evaluation | IN_PROGRESS | 14 automated tests cover API, calculations, queue, auth, workflow, and agent contracts; labeled benchmark suite remains. |
 | Observability | IN_PROGRESS | JSON logs, trace headers, Prometheus metrics, and audit records exist; external collector, alerts, and retention remain. |
 | Deployment | NOT_STARTED | Manual deployment instructions exist; no verified production deployment or rollback drill exists. |
@@ -44,6 +44,8 @@ Production system: not yet deployed or load-tested.
 - Frontend local smoke test: HTTP 200.
 - Worker startup and `Ctrl+C` shutdown: clean.
 - Virtual user flow: login, tenant dashboard, reads, event ingestion, impact calculation, recommendation, approval request, audit, and self-approval rejection.
+- P0 remediation: forged identity headers rejected; changed approval payload rejected; investigation worker execution tested; sandbox execution endpoint audited.
+- Investigation execution: persisted evidence-first investigation endpoint tested with a completed workflow and trace ID.
 
 ## Open production gates
 

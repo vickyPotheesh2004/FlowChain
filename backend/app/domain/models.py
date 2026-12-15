@@ -225,6 +225,31 @@ class Investigation(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class InvestigationFinding(Base):
+    __tablename__ = "investigation_findings"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    investigation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("investigations.id"), index=True)
+    finding_type: Mapped[str] = mapped_column(String(30))
+    statement: Mapped[str] = mapped_column(Text)
+    classification: Mapped[str] = mapped_column(String(20))
+    evidence_refs: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class ImpactCalculation(Base):
+    __tablename__ = "impact_calculations"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    investigation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("investigations.id"), index=True)
+    calculation_name: Mapped[str] = mapped_column(String(100))
+    formula_version: Mapped[str] = mapped_column(String(50))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict] = mapped_column(JSON)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
 class Recommendation(Base):
     __tablename__ = "recommendations"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uid)
