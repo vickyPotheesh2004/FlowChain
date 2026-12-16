@@ -111,7 +111,7 @@ Use this checklist before calling a milestone, release or project complete. A ch
 **Verification date:** 2026-12-15
 
 Verified locally:
-- Backend test suite: 14 passed.
+- Backend test suite: 21 passed (`PYTHONPATH=backend pytest -q`).
 - Clean Alembic migration: passed.
 - Python compilation: passed.
 - Frontend TypeScript validation: passed.
@@ -120,6 +120,8 @@ Verified locally:
 - Frontend development server smoke test: HTTP 200.
 - Worker startup and graceful `Ctrl+C` shutdown: passed.
 - P0 remediation tests: bearer-only protected routes, forged-header rejection, changed approval-payload rejection, worker graph execution, and sandbox action execution controls passed.
+- V3 remediation tests: tenant-scoped retrieval, persisted deterministic impact/recovery records, database MCP boundary, and expired-lease recovery are covered by the passing regression suite.
+- Vercel smoke: frontend alias HTTP 200; configured backend health route HTTP 500 `FUNCTION_INVOCATION_FAILED` (deployment blocked, not a pass).
 
 Still required before release status can change:
 - Hosted PostgreSQL migration and concurrency verification.

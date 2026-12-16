@@ -26,6 +26,7 @@ app/services/impact.py
 app/services/investigation.py
 app/services/queue.py
 app/services/recovery.py
+app/services/repositories.py
 app/workers/__init__.py
 app/workers/runner.py
 flowchain_api.egg-info/PKG-INFO

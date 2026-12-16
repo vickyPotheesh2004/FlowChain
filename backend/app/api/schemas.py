@@ -16,6 +16,15 @@ class EventCreate(BaseModel):
     classification: str = "synthetic"
 
 
+class ManualDataCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=250)
+    description: str = Field(min_length=2, max_length=4000)
+    severity: str = Field(default="medium", pattern="^(low|medium|high|critical)$")
+    event_type: str = Field(default="manual_disruption", min_length=2, max_length=50)
+    source_event_id: str | None = Field(default=None, max_length=200)
+    payload: dict = Field(default_factory=dict)
+
+
 class LoginRequest(BaseModel):
     email: str
     password: str

@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.responses import Response
 from time import perf_counter
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import Actor, require_actor, require_authenticated_actor
-from app.api.schemas import ApprovalDecision, EventCreate, ImpactRequest, RecommendationCreate, LoginRequest
+from app.api.schemas import ApprovalDecision, EventCreate, ImpactRequest, RecommendationCreate, LoginRequest, ManualDataCreate
 from app.core.config import get_settings
 from app.core.db import Base, engine, get_db
 from app.domain.models import (
@@ -101,9 +101,32 @@ def me(actor: Actor = Depends(require_authenticated_actor)) -> dict:
 
 
 @app.get(f"{settings.api_prefix}/dashboard")
-def dashboard(db: Session = Depends(get_db), actor: Actor = Depends(require_authenticated_actor)) -> dict:
-    rows = db.scalars(select(ExceptionRecord).where(ExceptionRecord.organization_id == actor.organization_id).order_by(ExceptionRecord.created_at.desc()).limit(20)).all()
-    return {"environment": settings.environment, "open_exceptions": len([r for r in rows if r.status not in {"RESOLVED", "DISMISSED", "CANCELLED"}]), "exceptions": [{"id": str(r.id), "ref": r.exception_ref, "title": r.title, "severity": r.severity, "status": r.status} for r in rows]}
+def dashboard(q: str | None = Query(default=None, max_length=100), db: Session = Depends(get_db), actor: Actor = Depends(require_authenticated_actor)) -> dict:
+    stmt = select(ExceptionRecord).where(ExceptionRecord.organization_id == actor.organization_id)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(ExceptionRecord.exception_ref.ilike(term) | ExceptionRecord.title.ilike(term) | ExceptionRecord.severity.ilike(term) | ExceptionRecord.status.ilike(term))
+    rows = db.scalars(stmt.order_by(ExceptionRecord.created_at.desc()).limit(100)).all()
+    items = [{"id": str(r.id), "ref": r.exception_ref, "title": r.title, "description": r.description, "severity": r.severity, "status": r.status, "created_at": r.created_at.isoformat(), "data_classification": "manual" if r.exception_ref.startswith("MAN-") else "synthetic"} for r in rows]
+    return {"environment": settings.environment, "total": len(items), "open_exceptions": len([r for r in rows if r.status not in {"RESOLVED", "DISMISSED", "CANCELLED"}]), "exceptions": items}
+
+
+@app.post(f"{settings.api_prefix}/manual-data")
+def create_manual_data(payload: ManualDataCreate, db: Session = Depends(get_db), actor: Actor = Depends(require_authenticated_actor)) -> dict:
+    trace_id = str(uuid.uuid4())
+    source_event_id = payload.source_event_id or f"MAN-{uuid.uuid4().hex[:12].upper()}"
+    existing = db.scalar(select(SupplyChainEvent).where(SupplyChainEvent.organization_id == actor.organization_id, SupplyChainEvent.source_system == "manual", SupplyChainEvent.source_event_id == source_event_id))
+    if existing:
+        return {"event_id": str(existing.id), "reference": source_event_id, "duplicate": True, "trace_id": trace_id}
+    now = datetime.now(timezone.utc)
+    event = SupplyChainEvent(organization_id=actor.organization_id, event_type=payload.event_type, source_system="manual", source_event_id=source_event_id, entity_type="manual_record", entity_id=None, occurred_at=now, payload=payload.payload | {"name": payload.name, "description": payload.description, "severity": payload.severity}, classification="manual", processing_status="accepted")
+    db.add(event); db.flush()
+    exception = ExceptionRecord(organization_id=actor.organization_id, exception_ref=source_event_id, exception_type=payload.event_type, title=payload.name, description=payload.description, severity=payload.severity, status="NEW", primary_entity_type="manual_record", primary_entity_id=event.id)
+    db.add(exception); db.flush()
+    db.add(ExceptionEvidence(organization_id=actor.organization_id, exception_id=exception.id, evidence_type="manual", source_entity_type="supply_chain_event", source_entity_id=event.id, source_system="manual", source_record_ref=source_event_id, observed_at=now, content_summary=payload.description, classification="fact"))
+    audit(db, actor, "manual_data.created", "exception", exception.id, trace_id)
+    db.commit()
+    return {"event_id": str(event.id), "exception_id": str(exception.id), "reference": exception.exception_ref, "duplicate": False, "trace_id": trace_id}
 
 
 @app.websocket("/api/v1/dashboard/stream")
@@ -124,7 +147,7 @@ async def dashboard_stream(websocket: WebSocket) -> None:
         while True:
             with next(get_db()) as db:
                 rows = db.scalars(select(ExceptionRecord).where(ExceptionRecord.organization_id == organization_id).order_by(ExceptionRecord.created_at.desc()).limit(20)).all()
-                await websocket.send_json({"updated_at": datetime.now(timezone.utc).isoformat(), "open_exceptions": len([r for r in rows if r.status not in {"RESOLVED", "DISMISSED", "CANCELLED"}]), "exceptions": [{"id": str(r.id), "ref": r.exception_ref, "title": r.title, "severity": r.severity, "status": r.status} for r in rows]})
+                await websocket.send_json({"updated_at": datetime.now(timezone.utc).isoformat(), "open_exceptions": len([r for r in rows if r.status not in {"RESOLVED", "DISMISSED", "CANCELLED"}]), "exceptions": [{"id": str(r.id), "ref": r.exception_ref, "title": r.title, "description": r.description, "severity": r.severity, "status": r.status, "data_classification": "manual" if r.exception_ref.startswith("MAN-") else "synthetic"} for r in rows]})
             import asyncio
             await asyncio.sleep(15)
     except (WebSocketDisconnect, RuntimeError):
@@ -183,8 +206,11 @@ def recovery_options(exception_id: uuid.UUID, db: Session = Depends(get_db), act
     row = db.scalar(select(ExceptionRecord).where(ExceptionRecord.id == exception_id, ExceptionRecord.organization_id == actor.organization_id))
     if not row:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Exception not found"})
-    options = plan_recovery(coverage_days=None, delay_days=0, has_approved_alternate=False, transferable_units=Decimal("0"), production_exposed=True)
-    return {"exception_id": str(exception_id), "options": options, "classification": "SIMULATED", "warning": "Options require current operational constraints before execution"}
+    rows = db.scalars(select(Recommendation).where(Recommendation.exception_id == exception_id, Recommendation.organization_id == actor.organization_id).order_by(Recommendation.created_at.desc())).all()
+    if rows:
+        options = [{"id": str(r.id), "action_type": r.action_type, "title": r.title, "feasibility": r.constraints_checked.get("feasibility", "UNVERIFIED"), "expected_benefit": r.description, "risks": r.risks.get("items", []), "assumptions": r.assumptions.get("items", []), "missing_information": [], "estimated_cost": str(r.estimated_cost) if r.estimated_cost is not None else None, "status": r.status} for r in rows]
+        return {"exception_id": str(exception_id), "options": options, "classification": "SIMULATED"}
+    return {"exception_id": str(exception_id), "options": [], "classification": "UNKNOWN", "warning": "Run an investigation to calculate evidence-backed options"}
 
 
 @app.get(f"{settings.api_prefix}/suppliers")

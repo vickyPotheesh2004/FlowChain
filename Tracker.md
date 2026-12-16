@@ -20,21 +20,21 @@ Production system: not yet deployed or load-tested.
 | Authentication / RBAC | IN_PROGRESS | Protected routes now require verified bearer JWT; forged identity headers are rejected. Production identity provider, revocation, and rate limiting remain. |
 | Database / migrations | IN_PROGRESS | SQLAlchemy schema and Alembic migrations pass clean local validation; hosted PostgreSQL verification remains. |
 | Demo dataset | DONE | Synthetic manufacturing seed data loads and is labelled. |
-| Dashboard / UI | IN_PROGRESS | Flowchain AI dashboard, route surfaces, accessibility states, and live WebSocket stream build successfully; full UX/accessibility audit remains. |
+| Dashboard / UI | IN_PROGRESS | Dashboard now presents 16 coherent seeded records, live WebSocket refresh, server/client search, severity KPIs, and database-backed manual entry; full UX/accessibility audit remains. |
 | Event ingestion | DONE | Validation, organization scope, source idempotency, and shipment-delay exception creation are tested. |
 | Exception detection | IN_PROGRESS | Shipment-delay rule is implemented; remaining exception types require additional rules and fixtures. |
 | Impact engine | DONE | Deterministic formula version, units, warnings, missing-demand behavior, and ground-truth tests pass. |
-| Agent workflow | IN_PROGRESS | Persisted investigation service now retrieves tenant-scoped evidence, executes the bounded graph, stores findings, and exposes an investigation endpoint; full provider execution and benchmark dataset remain. |
-| MCP read tools | IN_PROGRESS | Tenant-aware simulated allowlist adapter exists; live connectors and complete contract suite remain. |
-| Queue / worker | IN_PROGRESS | Worker now executes the investigation graph before success; durable deployment and load testing remain. |
+| Agent workflow | IN_PROGRESS | Investigation now retrieves supplier, shipment, inventory, demand and production context, persists deterministic calculations/recommendations, and executes the bounded graph; provider execution and benchmark dataset remain. |
+| MCP read tools | IN_PROGRESS | Database-backed tenant-scoped read adapter added; FastMCP transport remains a trusted-host boundary and live connectors remain unavailable. |
+| Queue / worker | IN_PROGRESS | Worker executes the graph and expired leases are requeued; durable deployment and load testing remain. |
 | Approval workflow | DONE | Payload hash is revalidated at decision and execution; expiry, role check, separation-of-duties, simulated execution, and audit behavior are tested. |
-| Evaluation | IN_PROGRESS | 14 automated tests cover API, calculations, queue, auth, workflow, and agent contracts; labeled benchmark suite remains. |
+| Evaluation | IN_PROGRESS | 22 automated tests cover API, dashboard search/manual persistence, calculations, queue, auth, workflow, recovery, investigation and agent contracts; labeled benchmark suite remains. |
 | Observability | IN_PROGRESS | JSON logs, trace headers, Prometheus metrics, and audit records exist; external collector, alerts, and retention remain. |
-| Deployment | NOT_STARTED | Manual deployment instructions exist; no verified production deployment or rollback drill exists. |
+| Deployment | IN_PROGRESS | Vercel frontend alias responds HTTP 200. The configured `/api/backend/health` invocation currently returns Vercel `FUNCTION_INVOCATION_FAILED` (HTTP 500); Python API/worker hosting, database, rollback and smoke tests remain blocked. |
 
 ## Latest verification — 2026-12-15
 
-- `pytest -q`: **14 passed**.
+- `PYTHONPATH=backend pytest -q`: **22 passed** after dashboard dataset/search/manual-entry changes.
 - `python -m compileall -q backend\app`: passed.
 - Clean `alembic upgrade head`: passed.
 - `npx tsc --noEmit`: passed.
@@ -46,6 +46,8 @@ Production system: not yet deployed or load-tested.
 - Virtual user flow: login, tenant dashboard, reads, event ingestion, impact calculation, recommendation, approval request, audit, and self-approval rejection.
 - P0 remediation: forged identity headers rejected; changed approval payload rejected; investigation worker execution tested; sandbox execution endpoint audited.
 - Investigation execution: persisted evidence-first investigation endpoint tested with a completed workflow and trace ID.
+- V3 remediation: tenant-scoped repositories, persisted impact/recovery outputs, database MCP adapter boundary, and queue lease recovery compiled and regression-tested.
+- Vercel verification: `https://flow-chain-ten.vercel.app` returned HTTP 200; `/api/backend/health` returned HTTP 500 `FUNCTION_INVOCATION_FAILED`, so backend deployment is not claimed.
 
 ## Open production gates
 

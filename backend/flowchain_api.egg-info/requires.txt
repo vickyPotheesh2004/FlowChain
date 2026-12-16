@@ -9,6 +9,7 @@ mcp<2,>=1.0
 PyJWT<3,>=2.9
 bcrypt<5,>=4.2
 httpx<1,>=0.27
+prometheus-client<1,>=0.20
 
 [test]
 pytest<9,>=8.3

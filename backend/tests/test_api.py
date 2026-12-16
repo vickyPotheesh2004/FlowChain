@@ -42,6 +42,20 @@ def test_demo_dashboard_and_idempotent_event() -> None:
     assert second.json()["duplicate"] is True
 
 
+def test_dashboard_search_and_manual_data_are_persisted() -> None:
+    with TestClient(app) as client:
+        token = client.post("/api/v1/auth/login", json={"email": "admin@example.test", "password": "DemoPassword!123"}).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        search = client.get("/api/v1/dashboard?q=DEMO-EX-003", headers=headers)
+        assert search.status_code == 200
+        assert search.json()["total"] >= 1
+        created = client.post("/api/v1/manual-data", headers=headers, json={"name": "Manual dock inspection", "description": "Operator observed a receiving delay", "severity": "high", "source_event_id": "manual-test-dashboard-1"})
+        assert created.status_code == 200
+        assert created.json()["reference"] == "manual-test-dashboard-1"
+        found = client.get("/api/v1/dashboard?q=Manual%20dock%20inspection", headers=headers)
+        assert found.json()["total"] == 1
+
+
 def test_forged_identity_headers_cannot_authenticate() -> None:
     with SessionLocal() as db:
         org = db.query(Organization).filter_by(slug="demo-manufacturing").one()

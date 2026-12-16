@@ -15,6 +15,10 @@ def enqueue(db: Session, organization_id: uuid.UUID, workflow_type: str, payload
 
 def claim_one(db: Session, lease_seconds: int = 120) -> WorkflowJob | None:
     now = datetime.now(timezone.utc)
+    # Requeue abandoned leases before claiming new work. This makes a process
+    # restart recoverable without a separate scheduler.
+    db.query(WorkflowJob).filter(WorkflowJob.status == "running", WorkflowJob.lease_until < now).update({WorkflowJob.status: "queued", WorkflowJob.lease_until: None, WorkflowJob.available_at: now}, synchronize_session=False)
+    db.flush()
     job = db.scalar(select(WorkflowJob).where(WorkflowJob.status == "queued", WorkflowJob.available_at <= now).order_by(WorkflowJob.created_at).with_for_update(skip_locked=True).limit(1))
     if not job:
         return None
