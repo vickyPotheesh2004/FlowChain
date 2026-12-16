@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import Actor, require_actor, require_authenticated_actor
 from app.api.schemas import ApprovalDecision, EventCreate, ImpactRequest, RecommendationCreate, LoginRequest, ManualDataCreate
-from app.core.config import get_settings
+from app.core.config import get_settings, validate_runtime_configuration
 from app.core.db import Base, engine, get_db
 from app.domain.models import (
     ApprovalRequest, AuditEvent, DemandRecord, ExceptionEvidence, ExceptionRecord,
@@ -36,6 +36,7 @@ configure_logging()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    validate_runtime_configuration(settings)
     Base.metadata.create_all(bind=engine)
     db = next(get_db())
     try:
