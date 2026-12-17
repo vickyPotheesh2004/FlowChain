@@ -174,6 +174,121 @@ flowchart LR
 - Every approval binds to one canonical action payload and hash.
 - Integration status is visible and never silently upgraded from simulated to live.
 
+### Product map at a glance
+
+```mermaid
+mindmap
+  root((Flowchain AI))
+    Detect
+      Shipment delay
+      Supplier failure
+      Inventory shortage
+      PO discrepancy
+      Demand change
+    Investigate
+      Supplier history
+      Shipment timeline
+      Inventory coverage
+      Production exposure
+      Evidence references
+    Decide
+      Compare recovery options
+      Show unknowns
+      Request approval
+      Preserve audit trail
+    Orchestrate
+      Execute approved sandbox action
+      Verify result
+      Reconcile failure
+      Record outcome
+```
+
+### Incident lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> New: event or manual record
+  New --> Investigating: analyst starts investigation
+  Investigating --> ImpactCalculated: deterministic engine completes
+  ImpactCalculated --> RecommendationReady: constraints evaluated
+  RecommendationReady --> AwaitingApproval: consequential action selected
+  AwaitingApproval --> Approved: authorized reviewer approves exact payload
+  AwaitingApproval --> Rejected: reviewer rejects
+  Approved --> Executing: payload and expiry rechecked
+  Executing --> Executed: sandbox result verified
+  Executing --> Failed: execution or verification fails
+  Executed --> Resolved
+  Failed --> Reconciliation
+  Reconciliation --> AwaitingApproval
+```
+
+### Who uses which part
+
+| User | Primary question | Flowchain workspace |
+|---|---|---|
+| Control-tower analyst | What changed and what is affected? | Dashboard, exceptions, investigation |
+| Procurement manager | Is the supplier or PO at risk? | Suppliers, purchase-order evidence, recommendations |
+| Logistics manager | Where is the shipment and when will it arrive? | Shipments, event timeline, ETA evidence |
+| Inventory planner | How long will usable stock last? | Inventory, material detail, impact calculation |
+| Production planner | Which orders may be exposed? | Investigation findings, production exposure |
+| Approver | Should this exact action be executed? | Approval center, payload hash, audit history |
+| Auditor | Who did what and why? | Audit and governance |
+
+### Evidence and data-status legend
+
+```mermaid
+flowchart LR
+  SYN[SYNTHETIC<br/>seeded demo record] -->|safe for testing| DASH[Dashboard and investigation]
+  MAN[MANUAL<br/>operator observation] -->|persisted with audit| DASH
+  SBOX[SANDBOX<br/>simulated adapter] -->|approval-gated| EXEC[Execution verification]
+  LIVE[LIVE<br/>authenticated connector] -->|only after validation| DASH
+  UNAV[UNAVAILABLE<br/>missing credential or record] -->|preserve as unknown| REVIEW[Human review]
+```
+
+The status label is part of the operational meaning. A simulated shipment or estimated cost must never be displayed as a verified live fact.
+
+### Deployment topology
+
+```mermaid
+flowchart TB
+  BROWSER[User browser]
+  VERCEL[Vercel<br/>Next.js frontend]
+  RENDER[Render or Python host<br/>FastAPI API]
+  WORKER[Python worker<br/>durable process]
+  PG[(Managed PostgreSQL)]
+  OTEL[External telemetry<br/>logs, metrics, alerts]
+  BROWSER -->|HTTPS| VERCEL
+  VERCEL -->|NEXT_PUBLIC_API_URL| RENDER
+  RENDER --> PG
+  WORKER --> PG
+  RENDER --> OTEL
+  WORKER --> OTEL
+```
+
+The local/demo topology replaces managed PostgreSQL with SQLite and runs the API, worker and frontend from PowerShell. The production topology must keep the API and worker on the same PostgreSQL database.
+
+### Approval integrity in one view
+
+```mermaid
+sequenceDiagram
+  participant Analyst
+  participant API
+  participant DB as Database
+  participant Approver
+  participant Sandbox
+  Analyst->>API: Create recommendation
+  API->>DB: Store immutable action payload
+  Analyst->>API: Request approval
+  API->>DB: Store canonical payload hash and expiry
+  Approver->>API: Approve or reject
+  API->>DB: Validate role, tenant, expiry and separation of duties
+  Analyst->>API: Execute approval
+  API->>DB: Recompute payload hash and lock state
+  API->>Sandbox: Execute exact approved payload
+  Sandbox-->>API: Result
+  API->>DB: Persist result, verification and audit event
+```
+
 ## 7. Repository structure
 
 ```text
